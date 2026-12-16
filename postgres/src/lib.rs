@@ -9565,11 +9565,19 @@ mod test_link_stubs {
     #[unsafe(no_mangle)]
     static mut TopMemoryContext: *mut std::ffi::c_void = std::ptr::null_mut();
     #[unsafe(no_mangle)]
-    extern "C" fn AllocSetContextCreateInternal() { unreachable!() }
+    extern "C" fn AllocSetContextCreateInternal() {
+        unreachable!()
+    }
     #[unsafe(no_mangle)]
-    extern "C" fn MemoryContextAllocExtended() { unreachable!() }
+    extern "C" fn MemoryContextAllocExtended() {
+        unreachable!()
+    }
     #[unsafe(no_mangle)]
-    extern "C" fn MemoryContextDelete() { unreachable!() }
+    extern "C" fn MemoryContextDelete() {
+        unreachable!()
+    }
     #[unsafe(no_mangle)]
-    extern "C" fn MemoryContextRegisterResetCallback() { unreachable!() }
+    extern "C" fn MemoryContextRegisterResetCallback() {
+        unreachable!()
+    }
 }
