@@ -9553,3 +9553,23 @@ mod tests {
         }
     }
 }
+
+// The unit-test executable is never loaded into a backend, but pgrx 0.20's
+// ereport path and memory contexts reference these Postgres globals by
+// address, which the dynamic loader must resolve before any test runs.
+#[cfg(test)]
+#[allow(non_upper_case_globals, non_snake_case)]
+mod test_link_stubs {
+    #[unsafe(no_mangle)]
+    static mut InterruptHoldoffCount: u32 = 0;
+    #[unsafe(no_mangle)]
+    static mut TopMemoryContext: *mut std::ffi::c_void = std::ptr::null_mut();
+    #[unsafe(no_mangle)]
+    extern "C" fn AllocSetContextCreateInternal() { unreachable!() }
+    #[unsafe(no_mangle)]
+    extern "C" fn MemoryContextAllocExtended() { unreachable!() }
+    #[unsafe(no_mangle)]
+    extern "C" fn MemoryContextDelete() { unreachable!() }
+    #[unsafe(no_mangle)]
+    extern "C" fn MemoryContextRegisterResetCallback() { unreachable!() }
+}
