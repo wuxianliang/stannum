@@ -344,7 +344,13 @@ impl Buffer {
     fn lsn(&self) -> u64 {
         // SAFETY: the guard pins a full page whose header starts with pd_lsn.
         let header = unsafe { &*pg_sys::BufferGetPage(self.0).cast::<pg_sys::PageHeaderData>() };
-        #[cfg(feature = "pg19")]
+        // PostgreSQL 19 stores pd_lsn as one u64 with its 32-bit halves
+        // swapped on little-endian hosts (PageXLogRecPtrGet).
+        #[cfg(all(feature = "pg19", target_endian = "little"))]
+        {
+            header.pd_lsn.lsn.rotate_left(32)
+        }
+        #[cfg(all(feature = "pg19", target_endian = "big"))]
         {
             header.pd_lsn.lsn
         }
