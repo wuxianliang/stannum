@@ -208,7 +208,7 @@ impl Checker {
         let mut block = run.first;
         let mut complete = true;
         for i in 0..run.blocks {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if block == NONE {
                 let message = format!("chain ends after {i} of {} pages", run.blocks);
                 if exact {
@@ -405,7 +405,7 @@ impl Checker {
         // Live pages first, then whatever stale pages still hang off the chain.
         let mut i = 0usize;
         while block != NONE && i < self.nblocks as usize {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let Some(page) = (unsafe { self.page(block, owner) }) else {
                 complete = false;
                 break;
@@ -592,7 +592,7 @@ impl Checker {
     /// Pages nothing references: FREE is expected; anything else leaked.
     unsafe fn check_unreferenced(&mut self) {
         for block in 0..self.nblocks {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if self.owners[block as usize].is_some() {
                 continue;
             }
@@ -642,7 +642,7 @@ impl Checker {
         let mut current: Option<(u32, pg_sys::Buffer, u16)> = None;
         let mut problems = 0usize;
         for i in 0..self.live.len() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let (tid, source) = self.live[i];
             let label = self.labels[source].clone();
             if tid.block >= heap_blocks {
@@ -662,7 +662,7 @@ impl Checker {
                 }
                 let buffer = unsafe {
                     let buffer = pg_sys::ReadBuffer(heap, tid.block);
-                    pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+                    pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
                     buffer
                 };
                 let max = unsafe { pg_sys::PageGetMaxOffsetNumber(pg_sys::BufferGetPage(buffer)) };
@@ -814,7 +814,7 @@ pub unsafe fn verify(index: pg_sys::Relation, heap_check: bool) -> Vec<Row> {
         unsafe {
             if let Some(meta) = checker.check_meta() {
                 for (position, entry) in meta.segments.iter().enumerate() {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                     checker.check_segment(position, entry);
                 }
                 checker.check_buffer(&meta.buffer);
@@ -856,7 +856,7 @@ pub(super) unsafe fn chain_pages(
     let mut pages = Vec::new();
     let mut block = first;
     while pages.len() < limit as usize {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         if block == NONE || block >= nblocks {
             break;
         }
@@ -908,7 +908,7 @@ pub(super) unsafe fn referenced_pages(
         let mut pages = Vec::with_capacity(run.blocks as usize);
         let mut block = run.first;
         for i in 0..run.blocks {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if block == NONE || block >= extent {
                 return Err(format!(
                     "{owner}: chain ends after {i} of {} pages",

@@ -687,7 +687,7 @@ unsafe fn hot_root(heap_oid: pg_sys::Oid, tid: Tid) -> Tid {
     unsafe {
         let heap = pg_sys::table_open(heap_oid, pg_sys::AccessShareLock as _);
         let buffer = pg_sys::ReadBuffer(heap, tid.block);
-        pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+        pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
         let page = pg_sys::BufferGetPage(buffer);
         let max = pg_sys::PageGetMaxOffsetNumber(page);
         let mut root = tid;
@@ -916,7 +916,7 @@ fn cancel_if_asked() {
             pg_sys::QueryCancelPending = 1;
             pg_sys::InterruptPending = 1;
         }
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
     }
 }
 
@@ -1334,7 +1334,7 @@ impl IndexScorer {
         let mut heap = BinaryHeap::with_capacity(k + 1);
         let mut scored = 0usize;
         while let Some(tid) = stream.next() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             scored += 1;
             let entry = Ranked(self.score(tid), tid);
             if heap.len() < k {
@@ -2223,7 +2223,7 @@ impl OrdinalWalk<'_, '_> {
         for chunk in chunks {
             self.iterations = self.iterations.wrapping_add(1);
             if self.iterations.is_multiple_of(64) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
             }
             let base = u32::from(chunk.key) << 16;
             if self.threshold().is_some() && !self.can_beat(chunk.bound, base) {
@@ -2608,8 +2608,11 @@ impl OrdinalTerm<'_> {
         } else if let Some(at) = self.run(first * 8, (last - first) * 8) {
             // SAFETY: `run` found the sub-block's words in one run.
             let bytes = unsafe { std::slice::from_raw_parts(at, (last - first) * 8) };
-            for (o, word) in block[from..].iter_mut().zip(bytes.chunks_exact(8)) {
-                *o &= u64::from_le_bytes(word.try_into().expect("8"));
+            for (o, word) in block[from..]
+                .iter_mut()
+                .zip(bytes.as_chunks::<8>().0.iter())
+            {
+                *o &= u64::from_le_bytes(*word);
             }
         } else {
             for (o, i) in block[from..].iter_mut().zip(first..last) {
@@ -3231,7 +3234,7 @@ impl OrdinalWalk<'_, '_> {
         loop {
             self.iterations = self.iterations.wrapping_add(1);
             if self.iterations.is_multiple_of(64) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
             }
             order.retain(|&t| self.terms[t].key().is_some());
             if order.is_empty() {
@@ -3331,7 +3334,7 @@ impl OrdinalWalk<'_, '_> {
         loop {
             self.iterations = self.iterations.wrapping_add(1);
             if self.iterations.is_multiple_of(64) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
             }
             let Some(key) = self.terms[lead].key() else {
                 return;
@@ -3411,7 +3414,7 @@ impl OrdinalWalk<'_, '_> {
         loop {
             self.iterations = self.iterations.wrapping_add(1);
             if self.iterations.is_multiple_of(64) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
             }
             let Some(key) = self.filters[lead].key() else {
                 return;
@@ -4483,7 +4486,7 @@ impl Visibility {
             let heap = pg_sys::table_open(heap_oid, pg_sys::AccessShareLock as _);
             Self {
                 heap,
-                fetch: pg_sys::table_index_fetch_begin(heap),
+                fetch: crate::table_index_fetch_begin(heap),
                 slot: pg_sys::table_slot_create(heap, std::ptr::null_mut()),
                 snapshot: pg_sys::GetActiveSnapshot(),
                 vmbuf: pg_sys::InvalidBuffer as pg_sys::Buffer,
@@ -4561,7 +4564,7 @@ unsafe fn visible_tids(heap_oid: pg_sys::Oid, tids: BTreeSet<Tid>) -> Vec<Tid> {
     let mut visibility = unsafe { Visibility::open(heap_oid, false) };
     let mut visible = Vec::new();
     for tid in tids {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         if visibility.visible(tid) {
             visible.push(tid);
         }
@@ -4585,13 +4588,13 @@ pub(crate) unsafe fn visible_tid_pairs(
 ) -> Vec<VisibleTid> {
     unsafe {
         let heap = pg_sys::table_open(heap_oid, pg_sys::AccessShareLock as _);
-        let fetch = pg_sys::table_index_fetch_begin(heap);
+        let fetch = crate::table_index_fetch_begin(heap);
         let slot = pg_sys::table_slot_create(heap, std::ptr::null_mut());
         let snapshot = pg_sys::GetActiveSnapshot();
         let mut visible = Vec::new();
         let mut seen = FxHashSet::default();
         for indexed_tid in tids {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let mut pointer = pg_sys::ItemPointerData {
                 ip_blkid: pg_sys::BlockIdData {
                     bi_hi: (indexed_tid.block >> 16) as u16,
@@ -4875,7 +4878,7 @@ fn build_index_scorer_inner(
     for term in terms {
         // A term costs a dictionary lookup per source, and an expansion can
         // bring thousands of them.
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let mut total_df = 0u64;
         let mut immutable_df = 0u64;
         for (i, segment) in segments.iter().enumerate() {
@@ -4974,7 +4977,7 @@ impl IndexScorer {
         let visible = unsafe { visible_tids(pg_sys::Oid::from(self.key.heap_oid), candidates) };
         let mut max = 0.0_f32;
         for tid in visible {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             max = max.max(self.score(tid));
         }
         self.sources = self
@@ -4992,7 +4995,7 @@ impl IndexScorer {
     pub(crate) fn matching_tids(&self) -> BTreeSet<Tid> {
         let mut candidates = BTreeSet::new();
         for ((segment, dead), label) in self.view.sources.iter().zip(&self.view.labels) {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let planned = plan_with_names(
                 &self.query,
                 &**segment,
@@ -5014,7 +5017,7 @@ impl IndexScorer {
                 candidates.insert(tid);
                 segment_error_in(cursor.advance(), label);
                 if candidates.len().is_multiple_of(256) {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                 }
             }
         }
@@ -5027,7 +5030,7 @@ impl IndexScorer {
             .enumerate()
             .map(|(n, indexed_tid)| {
                 if n.is_multiple_of(64) {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                 }
                 RankedCandidate {
                     indexed_tid: *indexed_tid,
@@ -5158,7 +5161,7 @@ pub(super) fn tokenize_documents<T>(
         .enumerate()
         .map(|(row, document)| {
             if row.is_multiple_of(10) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
             }
             tokenize(document)
         })

@@ -15,14 +15,15 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["pg18"]
+default = ["pg19"]
 pg17 = ["pgrx/pg17", "pgrx-tests/pg17"]
 pg18 = ["pgrx/pg18", "pgrx-tests/pg18"]
+pg19 = ["pgrx/pg19", "pgrx-tests/pg19"]
 # serde_json is required by capabilities(). The feature stays so cfg(feature = "pg_test") still selects test modules.
 pg_test = ["segment/pg_test"]
 
 [dependencies]
-pgrx = "=0.19.1"
+pgrx = "=0.20.1"
 libc = "0.2"
 siphasher = "1"
 serde = { version = "1", features = ["derive"] }
@@ -35,5 +36,5 @@ boldi-vigna = { path = "../boldi-vigna" }
 segment = { path = "../segment" }
 
 [dev-dependencies]
-pgrx-tests = "=0.19.1"
+pgrx-tests = "=0.20.1"
 postgres = "0.19"

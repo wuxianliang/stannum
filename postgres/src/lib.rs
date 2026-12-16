@@ -122,7 +122,46 @@ fn check_stack_depth() {
 /// `statement_timeout` unwinds out of the loop as the stack check's does.
 fn check_for_interrupts(site: &'static str) {
     storage::race_point(site);
-    pgrx::check_for_interrupts!();
+    pgrx::check_for_interrupts();
+}
+
+pub(crate) unsafe fn table_index_fetch_begin(
+    heap: pgrx::pg_sys::Relation,
+) -> *mut pgrx::pg_sys::IndexFetchTableData {
+    unsafe {
+        #[cfg(feature = "pg19")]
+        {
+            pgrx::pg_sys::table_index_fetch_begin(heap, pgrx::pg_sys::ScanOptions::SO_NONE)
+        }
+        #[cfg(not(feature = "pg19"))]
+        {
+            pgrx::pg_sys::table_index_fetch_begin(heap)
+        }
+    }
+}
+
+pub(crate) unsafe fn table_beginscan(
+    heap: pgrx::pg_sys::Relation,
+    snapshot: pgrx::pg_sys::Snapshot,
+    nkeys: std::ffi::c_int,
+    key: *mut pgrx::pg_sys::ScanKeyData,
+) -> pgrx::pg_sys::TableScanDesc {
+    unsafe {
+        #[cfg(feature = "pg19")]
+        {
+            pgrx::pg_sys::table_beginscan(
+                heap,
+                snapshot,
+                nkeys,
+                key,
+                pgrx::pg_sys::ScanOptions::SO_NONE,
+            )
+        }
+        #[cfg(not(feature = "pg19"))]
+        {
+            pgrx::pg_sys::table_beginscan(heap, snapshot, nkeys, key)
+        }
+    }
 }
 
 #[pg_guard]
@@ -6286,7 +6325,7 @@ mod tests {
         let index = unsafe { pgrx::PgRelation::open_with_name("release_format_idx") }.unwrap();
         let read_page = |block| unsafe {
             let buffer = pg_sys::ReadBuffer(index.as_ptr(), block);
-            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
             let bytes = std::slice::from_raw_parts(
                 pg_sys::BufferGetPage(buffer).cast::<u8>(),
                 layout::PAGE_SIZE,
@@ -6311,7 +6350,7 @@ mod tests {
         let index = unsafe { pgrx::PgRelation::open_with_name("release_format_idx") }.unwrap();
         unsafe {
             let buffer = pg_sys::ReadBuffer(index.as_ptr(), 0);
-            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
             let bytes = std::slice::from_raw_parts(
                 pg_sys::BufferGetPage(buffer).cast::<u8>(),
                 layout::PAGE_SIZE,

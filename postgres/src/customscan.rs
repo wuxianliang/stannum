@@ -252,11 +252,11 @@ fn byte(c: std::ffi::c_char) -> u8 {
 /// Whether a path key asks for descending order (`ORDER BY ... DESC`).
 /// PostgreSQL 18 replaced the btree strategy number with a compare type.
 unsafe fn descending(pathkey: *mut pg_sys::PathKey) -> bool {
-    #[cfg(feature = "pg18")]
+    #[cfg(any(feature = "pg18", feature = "pg19"))]
     unsafe {
         (*pathkey).pk_cmptype == pg_sys::CompareType::COMPARE_GT
     }
-    #[cfg(not(feature = "pg18"))]
+    #[cfg(not(any(feature = "pg18", feature = "pg19")))]
     unsafe {
         (*pathkey).pk_strategy == pg_sys::BTGreaterStrategyNumber as i32
     }
@@ -1273,7 +1273,7 @@ unsafe extern "C-unwind" fn begin_scan(
         let fetch = if explain_only {
             std::ptr::null_mut()
         } else {
-            pg_sys::table_index_fetch_begin(heap)
+            crate::table_index_fetch_begin(heap)
         };
         let fetch_slot = if is_count && !explain_only {
             pg_sys::table_slot_create(heap, std::ptr::null_mut())
@@ -1392,7 +1392,7 @@ unsafe fn gather(exec: &mut ScanExec) {
             if !stream.recheck {
                 let mut rows = Vec::with_capacity(k);
                 while rows.len() < k {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                     match stream.next() {
                         Some(tid) => rows.push((0.0_f32, tid)),
                         None => break,
@@ -1471,7 +1471,7 @@ unsafe fn top_rows(
         }
         let positive: FxHashSet<Tid> = top.rows.iter().map(|(_, tid)| *tid).collect();
         while top.rows.len() < k {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             match stream.next() {
                 Some(tid) if positive.contains(&tid) => {}
                 Some(tid) => top.rows.push((0.0, tid)),
@@ -1525,7 +1525,7 @@ fn candidates_in_view(exec: &mut ScanExec, query: &Query, view: &crate::storage:
     let limits = Limits::default();
     let mut tids = Vec::new();
     for ((segment, dead), label) in view.sources.iter().zip(&view.labels) {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let planned = crate::score::plan_with_names(query, segment, &limits, &view.field_names);
         let mut cursor: Box<dyn segment::set::Cursor> = planned.cursor;
         // A capped expansion yields a superset; those rows are rechecked.
@@ -1544,7 +1544,7 @@ fn candidates_in_view(exec: &mut ScanExec, query: &Query, view: &crate::storage:
             // An expansion past the planner's cap is a universe of every
             // document in the source.
             if tids.len().is_multiple_of(4096) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
             }
             tids.push(tid);
             crate::storage::codec_in(cursor.advance(), label);
@@ -1569,7 +1569,7 @@ fn finish(exec: &mut ScanExec, mut tids: Vec<Tid>, scorer: Option<crate::score::
             .enumerate()
             .map(|(n, tid)| {
                 if n.is_multiple_of(64) {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                 }
                 (scorer.score(*tid), *tid)
             })
@@ -1824,7 +1824,7 @@ unsafe extern "C-unwind" fn search_access(
             }
         }
         loop {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let tid = if let Some(stream) = &mut exec.stream {
                 let Some(tid) = stream.next() else {
                     break;
@@ -1840,7 +1840,7 @@ unsafe extern "C-unwind" fn search_access(
                     complete(exec);
                     continue;
                 }
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 if exec.next >= exec.sorted {
                     sort_rest(exec);
                 }
@@ -1894,7 +1894,7 @@ unsafe fn fallback_access(
     unsafe {
         let snapshot = (*(*scan).ps.state).es_snapshot;
         if exec.fallback.is_null() {
-            exec.fallback = pg_sys::table_beginscan(exec.heap, snapshot, 0, std::ptr::null_mut());
+            exec.fallback = crate::table_beginscan(exec.heap, snapshot, 0, std::ptr::null_mut());
         }
         let node = scan.cast::<pg_sys::CustomScanState>();
         while pg_sys::table_scan_getnextslot(
@@ -1902,7 +1902,7 @@ unsafe fn fallback_access(
             pg_sys::ScanDirection::ForwardScanDirection,
             slot,
         ) {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if passes_clause(node, exec, slot) {
                 exec.fetched += 1;
                 return slot;
@@ -1938,7 +1938,7 @@ unsafe fn count_page(
     visibility: &crate::fold::Visibility,
 ) -> i64 {
     unsafe {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         if !exec.recheck && visibility.is_visible(block) {
             exec.skipped_pages += 1;
             return size as i64;
@@ -1988,7 +1988,7 @@ unsafe fn count_fetched(
             // No tuple is needed, only whether each chain has a visible
             // member: one buffer read and one lock serve the whole page.
             let buffer = pg_sys::ReadBuffer(exec.heap, block);
-            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
             let mut tuple = std::mem::zeroed::<pg_sys::HeapTupleData>();
             for offset in offsets {
                 let mut pointer = pointer_of(Tid { block, offset });
@@ -2085,7 +2085,7 @@ unsafe fn fold_count(
         let mut count = 0i64;
         let mut candidates = 0usize;
         for (i, ((source, dead_list), label)) in view.sources.iter().zip(&view.labels).enumerate() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if i < view.immutable_sources {
                 let mut pending: Vec<(u32, Vec<u16>)> = Vec::new();
                 let sure = crate::storage::codec_in(
@@ -2155,13 +2155,13 @@ unsafe extern "C-unwind" fn exec_count(
         crate::score::reset_walk_blocks();
         if heap_fallback(exec) {
             // Count through a heap scan with the original clause.
-            let scan = pg_sys::table_beginscan(exec.heap, snapshot, 0, std::ptr::null_mut());
+            let scan = crate::table_beginscan(exec.heap, snapshot, 0, std::ptr::null_mut());
             while pg_sys::table_scan_getnextslot(
                 scan,
                 pg_sys::ScanDirection::ForwardScanDirection,
                 fetch_slot,
             ) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 if passes_clause(node, exec, fetch_slot) {
                     count += 1;
                 }
@@ -2248,7 +2248,7 @@ unsafe extern "C-unwind" fn exec_count(
                 } else {
                     let mut sources: Vec<Box<dyn segment::pages::Cursor>> = Vec::new();
                     for ((source, dead), label) in view.sources.iter().zip(&view.labels) {
-                        pgrx::check_for_interrupts!();
+                        pgrx::check_for_interrupts();
                         let planned = crate::score::page_plan_with_names(
                             &query,
                             source,

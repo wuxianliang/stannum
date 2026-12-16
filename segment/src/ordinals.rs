@@ -2,6 +2,8 @@
 //
 // See LICENSE in the repository root for license terms.
 
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
 //! A term's documents as segment-local document ordinals.
 //!
 //! A segment's document table is in TID order, so a document's ordinal there is

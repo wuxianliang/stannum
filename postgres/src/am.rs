@@ -23,6 +23,26 @@ const FOREIGN_CLAUSE_COST: f64 = 1.0e10;
     CREATE ACCESS METHOD stannum TYPE INDEX HANDLER @extschema@.amhandler;
 ")]
 pub(crate) fn amhandler(_fcinfo: pg_sys::FunctionCallInfo) -> PgBox<pg_sys::IndexAmRoutine> {
+    #[cfg(not(feature = "pg19"))]
+    {
+        build_amroutine()
+    }
+    #[cfg(feature = "pg19")]
+    {
+        thread_local! {
+            static AMROUTINE: std::cell::OnceCell<*mut pg_sys::IndexAmRoutine> =
+                const { std::cell::OnceCell::new() };
+        }
+        let ptr = AMROUTINE.with(|cell| {
+            *cell.get_or_init(|| unsafe {
+                PgMemoryContexts::TopMemoryContext.switch_to(|_| build_amroutine().into_pg())
+            })
+        });
+        unsafe { PgBox::from_pg(ptr) }
+    }
+}
+
+fn build_amroutine() -> PgBox<pg_sys::IndexAmRoutine> {
     let mut routine =
         unsafe { PgBox::<pg_sys::IndexAmRoutine>::alloc_node(pg_sys::NodeTag::T_IndexAmRoutine) };
     routine.amstrategies = BOUND_STRATEGY;
@@ -320,7 +340,7 @@ unsafe extern "C-unwind" fn amgetbitmap(
             // Lossy pages make PostgreSQL check every visible tuple against the
             // original query, including partial-index predicates and expressions.
             for block in 0..heap_blocks {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 unsafe { pg_sys::tbm_add_page(bitmap, block) };
             }
             // Like BRIN, estimate ten tuples per page for scan statistics only.

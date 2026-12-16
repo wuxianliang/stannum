@@ -117,9 +117,9 @@ fn validate_shape(index: &PgRelation, snippets: bool) -> SnippetKeys {
 unsafe fn attribute_type(tupdesc: pg_sys::TupleDesc, attnum: i16) -> pg_sys::Oid {
     let index = i32::from(attnum - 1);
     unsafe {
-        #[cfg(not(feature = "pg18"))]
+        #[cfg(not(any(feature = "pg18", feature = "pg19")))]
         let attribute = &(*tupdesc).attrs.as_slice((*tupdesc).natts as usize)[index as usize];
-        #[cfg(feature = "pg18")]
+        #[cfg(any(feature = "pg18", feature = "pg19"))]
         let attribute = &*pg_sys::TupleDescAttr(tupdesc, index);
         pg_sys::getBaseType(attribute.atttypid)
     }
@@ -548,7 +548,7 @@ const FIELDED_INTERRUPT_CHUNK: usize = 64;
 
 fn interrupt_at(i: usize) {
     if i.is_multiple_of(FIELDED_INTERRUPT_CHUNK) {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
     }
 }
 
@@ -1269,7 +1269,7 @@ fn eval_fielded(
         FieldedNode::And(children) => {
             let mut members = eval_fielded(&children[0], postings, universe);
             for child in &children[1..] {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 if members.is_empty() {
                     break;
                 }
@@ -1289,7 +1289,7 @@ fn eval_fielded(
             if *min == 1 {
                 let mut members = FxHashSet::default();
                 for child in children {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                     insert_tids_interruptible(
                         &mut members,
                         eval_fielded(child, postings, universe),
@@ -1299,7 +1299,7 @@ fn eval_fielded(
             }
             let mut counts: FxHashMap<Tid, u32> = FxHashMap::default();
             for child in children {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 for (i, tid) in eval_fielded(child, postings, universe)
                     .into_iter()
                     .enumerate()
@@ -1833,12 +1833,12 @@ fn fetch_snippet(
     };
     unsafe {
         let heap = pg_sys::table_open(heap_oid, pg_sys::AccessShareLock as _);
-        let fetch = pg_sys::table_index_fetch_begin(heap);
+        let fetch = crate::table_index_fetch_begin(heap);
         let slot = pg_sys::table_slot_create(heap, std::ptr::null_mut());
         let snapshot = pg_sys::GetActiveSnapshot();
         let mut output = Vec::with_capacity(rows.len());
         for (score, row) in rows {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let mut pointer = pointer_of(row.indexed_tid);
             let mut call_again = false;
             let mut all_dead = false;

@@ -2440,11 +2440,8 @@ mod tests {
                         assert!(len <= WORDS * 8);
                         // SAFETY: the head is valid while the chunk is.
                         let head = unsafe { std::slice::from_raw_parts(head, len) };
-                        for (w, word) in head.chunks_exact(8).enumerate() {
-                            assert_eq!(
-                                u64::from_le_bytes(word.try_into().unwrap()),
-                                expected.word(w)
-                            );
+                        for (w, word) in head.as_chunks::<8>().0.iter().enumerate() {
+                            assert_eq!(u64::from_le_bytes(*word), expected.word(w));
                         }
                     }
                     for low in (0..=u16::MAX).step_by(37) {

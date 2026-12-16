@@ -896,17 +896,29 @@ pub(crate) unsafe fn warn_about_search_predicate(index: pg_sys::Relation) {
     }
 }
 
+#[cfg(not(feature = "pg19"))]
 static mut PREVIOUS_RELATION_INFO_HOOK: pg_sys::get_relation_info_hook_type = None;
+#[cfg(feature = "pg19")]
+static mut PREVIOUS_BUILD_SIMPLE_REL_HOOK: pg_sys::build_simple_rel_hook_type = None;
 
 /// Installs the planner hook that lets bound clauses prove `==>` index
 /// predicates.
 pub fn init() {
     unsafe {
-        PREVIOUS_RELATION_INFO_HOOK = pg_sys::get_relation_info_hook;
-        pg_sys::get_relation_info_hook = Some(relation_info_hook);
+        #[cfg(not(feature = "pg19"))]
+        {
+            PREVIOUS_RELATION_INFO_HOOK = pg_sys::get_relation_info_hook;
+            pg_sys::get_relation_info_hook = Some(relation_info_hook);
+        }
+        #[cfg(feature = "pg19")]
+        {
+            PREVIOUS_BUILD_SIMPLE_REL_HOOK = pg_sys::build_simple_rel_hook;
+            pg_sys::build_simple_rel_hook = Some(build_simple_rel_hook);
+        }
     }
 }
 
+#[cfg(not(feature = "pg19"))]
 #[pg_guard]
 unsafe extern "C-unwind" fn relation_info_hook(
     root: *mut pg_sys::PlannerInfo,
@@ -917,6 +929,21 @@ unsafe extern "C-unwind" fn relation_info_hook(
     unsafe {
         if let Some(previous) = PREVIOUS_RELATION_INFO_HOOK {
             previous(root, relation_oid, inhparent, rel);
+        }
+        bind_index_predicates(root, rel);
+    }
+}
+
+#[cfg(feature = "pg19")]
+#[pg_guard]
+unsafe extern "C-unwind" fn build_simple_rel_hook(
+    root: *mut pg_sys::PlannerInfo,
+    rel: *mut pg_sys::RelOptInfo,
+    _rte: *mut pg_sys::RangeTblEntry,
+) {
+    unsafe {
+        if let Some(previous) = PREVIOUS_BUILD_SIMPLE_REL_HOOK {
+            previous(root, rel, _rte);
         }
         bind_index_predicates(root, rel);
     }

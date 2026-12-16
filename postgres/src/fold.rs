@@ -117,7 +117,7 @@ impl Visibility {
         let mut vmbuf = pg_sys::InvalidBuffer as pg_sys::Buffer;
         let mut first = 0u32;
         while first < blocks {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let end = first.saturating_add(per_page).min(blocks);
             unsafe {
                 pg_sys::visibilitymap_get_status(heap, first, &mut vmbuf);
@@ -130,9 +130,15 @@ impl Visibility {
                         pg_sys::BLCKSZ as usize - HEADER,
                     );
                     let count = (end - first) as usize;
-                    for (i, word) in page.chunks_exact(8).take(count.div_ceil(32)).enumerate() {
+                    for (i, word) in page
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .take(count.div_ceil(32))
+                        .enumerate()
+                    {
                         // 32 heap blocks per map word; pack their low bits.
-                        let mut pairs = u64::from_le_bytes(word.try_into().unwrap()) & LOW_BITS;
+                        let mut pairs = u64::from_le_bytes(*word) & LOW_BITS;
                         let mut packed = 0u64;
                         if pairs == LOW_BITS {
                             packed = u64::from(u32::MAX);

@@ -37,7 +37,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  PGRX_VERSION: 0.19.1
+  PGRX_VERSION: 0.20.1
 
 jobs:
   # Formatting and the pure-Python harness need no PostgreSQL; fail fast here.
@@ -81,7 +81,7 @@ jobs:
             runner: ubuntu-24.04
           - name: arm64
             runner: ubuntu-24.04-arm
-        postgres: [17, 18]
+        postgres: [17, 18, 19]
     env:
       PG_MAJOR: ${{ matrix.postgres }}
     steps:
@@ -96,7 +96,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install --yes --no-install-recommends \
             "postgresql-${PG_MAJOR}" "postgresql-server-dev-${PG_MAJOR}" \
-            libclang-dev pkg-config libssl-dev python3-psycopg python3-yaml
+            clang llvm libclang-dev pkg-config libssl-dev python3-psycopg python3-yaml
           sudo systemctl stop postgresql || true
           # pgrx installs the extension into the server's own directories.
           sudo chown -R "$USER" "/usr/lib/postgresql/${PG_MAJOR}" "/usr/share/postgresql/${PG_MAJOR}"
@@ -230,7 +230,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install --yes --no-install-recommends \
-            "postgresql-${PG_MAJOR}" "postgresql-server-dev-${PG_MAJOR}" libclang-dev pkg-config libssl-dev
+            "postgresql-${PG_MAJOR}" "postgresql-server-dev-${PG_MAJOR}" clang llvm libclang-dev pkg-config libssl-dev
           sudo systemctl stop postgresql || true
           sudo chown -R "$USER" "/usr/lib/postgresql/${PG_MAJOR}" "/usr/share/postgresql/${PG_MAJOR}"
           echo "/usr/lib/postgresql/${PG_MAJOR}/bin" >> "$GITHUB_PATH"
@@ -349,7 +349,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install --yes --no-install-recommends \
             "postgresql-${PG_MAJOR}" "postgresql-server-dev-${PG_MAJOR}" \
-            libclang-dev pkg-config libssl-dev python3-venv
+            clang llvm libclang-dev pkg-config libssl-dev python3-venv
           sudo systemctl stop postgresql || true
           sudo chown -R "$USER" "/usr/lib/postgresql/${PG_MAJOR}" "/usr/share/postgresql/${PG_MAJOR}"
           echo "/usr/lib/postgresql/${PG_MAJOR}/bin" >> "$GITHUB_PATH"
@@ -427,7 +427,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install --yes --no-install-recommends \
             "postgresql-${PG_MAJOR}" "postgresql-server-dev-${PG_MAJOR}" \
-            libclang-dev pkg-config libssl-dev
+            clang llvm libclang-dev pkg-config libssl-dev
           sudo systemctl stop postgresql || true
           sudo chown -R "$USER" "/usr/lib/postgresql/${PG_MAJOR}" "/usr/share/postgresql/${PG_MAJOR}"
           echo "/usr/lib/postgresql/${PG_MAJOR}/bin" >> "$GITHUB_PATH"

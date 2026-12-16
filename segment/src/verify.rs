@@ -2,6 +2,8 @@
 //
 // See LICENSE in the repository root for license terms.
 
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
 //! Whole-blob consistency checks that list every problem found instead of
 //! stopping at the first one.
 //!

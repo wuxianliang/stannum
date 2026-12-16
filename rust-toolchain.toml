@@ -3,4 +3,4 @@
 # See LICENSE in the repository root for license terms.
 
 [toolchain]
-channel = "1.96.0"
+channel = "1.99.1"
