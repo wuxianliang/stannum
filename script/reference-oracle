@@ -52,7 +52,7 @@ fi
 LEAD_PGRX="$(awk '/^name = "pgrx"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' "$REF/Cargo.lock")"
 LEAD_CARGO_PGRX="cargo-pgrx"
 if [ "$(cargo pgrx --version 2>/dev/null | awk '{print $2}')" != "$LEAD_PGRX" ]; then
-  LEAD_PGRX_ROOT="${LEAD_PGRX_ROOT:-${TMPDIR:-/tmp}/stannum-cargo-pgrx-$LEAD_PGRX}"
+  LEAD_PGRX_ROOT="${LEAD_PGRX_ROOT:-${LEAD_TARGET_DIR:-$REF/target}/cargo-pgrx-$LEAD_PGRX}"
   [ -x "$LEAD_PGRX_ROOT/bin/cargo-pgrx" ] ||
     cargo install --quiet --locked cargo-pgrx --version "$LEAD_PGRX" --root "$LEAD_PGRX_ROOT"
   LEAD_CARGO_PGRX="$LEAD_PGRX_ROOT/bin/cargo-pgrx"
