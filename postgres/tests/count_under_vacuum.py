@@ -151,7 +151,9 @@ def main():
             f.write(f"\nlisten_addresses=''\nport=28942\nunix_socket_directories='{root}'\n"
                     "shared_buffers='64MB'\nautovacuum=off\n")
         command(['pg_ctl', '-D', str(data), '-l', str(log), '-w', 'start'])
-        sql('CREATE EXTENSION stannum;')
+        # pgrx 0.20 leaves the pg_test build's `tests` schema to its own test
+        # harness, so a private cluster creates it before the extension.
+        sql('CREATE SCHEMA IF NOT EXISTS tests; CREATE EXTENSION stannum;')
         sql("""CREATE TABLE count_race(id int PRIMARY KEY, body text) WITH (autovacuum_enabled = off);
                INSERT INTO count_race SELECT n,
                    CASE WHEN n % 2 = 0 THEN 'alpha beta' ELSE 'alpha gamma' END

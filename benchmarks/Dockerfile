@@ -16,14 +16,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM runtime AS builder
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential clang libclang-dev pkg-config libssl-dev curl ca-certificates git \
+    build-essential clang llvm libclang-dev pkg-config libssl-dev curl ca-certificates git \
     postgresql-server-dev-18="$(dpkg-query -W -f='${Version}' postgresql-18)" \
     && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 ENV PATH=/opt/cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh \
-    && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.96.0
-RUN cargo install cargo-pgrx --version 0.19.1 --locked --jobs 4 \
+    && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.99.1
+RUN cargo install cargo-pgrx --version 0.20.1 --locked --jobs 4 \
     && cargo pgrx init --pg18=/usr/lib/postgresql/18/bin/pg_config
 ARG PGTEXT_COMMIT=d7f04d59fa870902ced5f28689cad307884c0787
 RUN git clone https://github.com/timescale/pg_textsearch.git /tmp/pg-textsearch \

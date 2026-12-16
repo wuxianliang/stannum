@@ -71,7 +71,7 @@ impl CandidateStream {
         if self.page_masks {
             let mut inputs: Vec<Box<dyn pages::Cursor>> = Vec::new();
             for ((source, dead), label) in view.sources.iter().zip(&view.labels) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 let planned = page_plan_with_names(&self.query, source, &limits, &view.field_names);
                 self.recheck |= !planned.exact;
                 let mut cursor = planned.cursor;
@@ -85,7 +85,7 @@ impl CandidateStream {
         } else {
             let mut inputs: Vec<Box<dyn set::Cursor>> = Vec::new();
             for ((source, dead), label) in view.sources.iter().zip(&view.labels) {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 let planned = plan_with_names(&self.query, source, &limits, &view.field_names);
                 self.recheck |= !planned.exact;
                 let mut cursor = planned.cursor;

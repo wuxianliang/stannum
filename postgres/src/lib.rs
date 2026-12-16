@@ -122,7 +122,46 @@ fn check_stack_depth() {
 /// `statement_timeout` unwinds out of the loop as the stack check's does.
 fn check_for_interrupts(site: &'static str) {
     storage::race_point(site);
-    pgrx::check_for_interrupts!();
+    pgrx::check_for_interrupts();
+}
+
+pub(crate) unsafe fn table_index_fetch_begin(
+    heap: pgrx::pg_sys::Relation,
+) -> *mut pgrx::pg_sys::IndexFetchTableData {
+    unsafe {
+        #[cfg(feature = "pg19")]
+        {
+            pgrx::pg_sys::table_index_fetch_begin(heap, pgrx::pg_sys::ScanOptions::SO_NONE)
+        }
+        #[cfg(not(feature = "pg19"))]
+        {
+            pgrx::pg_sys::table_index_fetch_begin(heap)
+        }
+    }
+}
+
+pub(crate) unsafe fn table_beginscan(
+    heap: pgrx::pg_sys::Relation,
+    snapshot: pgrx::pg_sys::Snapshot,
+    nkeys: std::ffi::c_int,
+    key: *mut pgrx::pg_sys::ScanKeyData,
+) -> pgrx::pg_sys::TableScanDesc {
+    unsafe {
+        #[cfg(feature = "pg19")]
+        {
+            pgrx::pg_sys::table_beginscan(
+                heap,
+                snapshot,
+                nkeys,
+                key,
+                pgrx::pg_sys::ScanOptions::SO_NONE,
+            )
+        }
+        #[cfg(not(feature = "pg19"))]
+        {
+            pgrx::pg_sys::table_beginscan(heap, snapshot, nkeys, key)
+        }
+    }
 }
 
 #[pg_guard]
@@ -6286,7 +6325,7 @@ mod tests {
         let index = unsafe { pgrx::PgRelation::open_with_name("release_format_idx") }.unwrap();
         let read_page = |block| unsafe {
             let buffer = pg_sys::ReadBuffer(index.as_ptr(), block);
-            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
             let bytes = std::slice::from_raw_parts(
                 pg_sys::BufferGetPage(buffer).cast::<u8>(),
                 layout::PAGE_SIZE,
@@ -6311,7 +6350,7 @@ mod tests {
         let index = unsafe { pgrx::PgRelation::open_with_name("release_format_idx") }.unwrap();
         unsafe {
             let buffer = pg_sys::ReadBuffer(index.as_ptr(), 0);
-            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as i32);
+            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_SHARE as _);
             let bytes = std::slice::from_raw_parts(
                 pg_sys::BufferGetPage(buffer).cast::<u8>(),
                 layout::PAGE_SIZE,
@@ -7833,6 +7872,26 @@ mod tests {
                 vec![n],
             );
         }
+    }
+
+    #[pg_test]
+    fn pending_removal_asks_the_horizon_of_the_table() {
+        // PostgreSQL computes the removal horizon for the relation holding
+        // the rows and asserts it is a table (procarray.c,
+        // GlobalVisHorizonKindForRel): asked of the index, a cassert build
+        // aborts here.
+        Spi::run(
+            "CREATE TABLE horizon_kind (id int, body text);
+             CREATE INDEX horizon_kind_idx ON horizon_kind USING stannum(body);",
+        )
+        .unwrap();
+        let oid = Spi::get_one::<pg_sys::Oid>("SELECT 'horizon_kind_idx'::regclass::oid")
+            .unwrap()
+            .unwrap();
+        let index = unsafe { pgrx::PgRelation::with_lock(oid, pg_sys::AccessShareLock as _) };
+        // This transaction is still running: what it released stays readable.
+        let xid = unsafe { pg_sys::GetCurrentTransactionId() }.into_inner();
+        assert!(!unsafe { crate::storage::testing::horizon_removable(index.as_ptr(), xid) });
     }
 
     #[pg_test]
@@ -9492,5 +9551,33 @@ mod tests {
             pg_sys::table_close(relation, pg_sys::AccessShareLock as _);
             status & pg_sys::VISIBILITYMAP_ALL_VISIBLE as u8 != 0
         }
+    }
+}
+
+// The unit-test executable is never loaded into a backend, but pgrx 0.20's
+// ereport path and memory contexts reference these Postgres globals by
+// address, which the dynamic loader must resolve before any test runs.
+#[cfg(test)]
+#[allow(non_upper_case_globals, non_snake_case)]
+mod test_link_stubs {
+    #[unsafe(no_mangle)]
+    static mut InterruptHoldoffCount: u32 = 0;
+    #[unsafe(no_mangle)]
+    static mut TopMemoryContext: *mut std::ffi::c_void = std::ptr::null_mut();
+    #[unsafe(no_mangle)]
+    extern "C" fn AllocSetContextCreateInternal() {
+        unreachable!()
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn MemoryContextAllocExtended() {
+        unreachable!()
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn MemoryContextDelete() {
+        unreachable!()
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn MemoryContextRegisterResetCallback() {
+        unreachable!()
     }
 }

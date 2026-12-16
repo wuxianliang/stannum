@@ -229,7 +229,7 @@ fn reload(force: bool) -> u64 {
                 .select(&query, None, &[])
                 .expect("read jieba_words")
                 .map(|row| {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                     (
                         row["word"].value::<String>().unwrap().unwrap(),
                         row["freq"].value::<i32>().unwrap().unwrap(),
@@ -251,7 +251,7 @@ fn reload(force: bool) -> u64 {
                 )
             })
             .collect();
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         tokenizer::jieba_install_with_fingerprint(&words, fp);
         crate::storage::evict_jieba_tokenizers_except(fp);
     }

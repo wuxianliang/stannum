@@ -289,7 +289,7 @@ impl Buffer {
                     pg_sys::BUFFER_LOCK_EXCLUSIVE
                 } else {
                     pg_sys::BUFFER_LOCK_SHARE
-                } as i32,
+                } as _,
             );
             Self(buffer)
         }
@@ -311,7 +311,7 @@ impl Buffer {
             }
             pg_sys::LockRelationForExtension(index, pg_sys::ExclusiveLock as i32);
             let buffer = pg_sys::ReadBuffer(index, pg_sys::InvalidBlockNumber); // P_NEW
-            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_EXCLUSIVE as i32);
+            pg_sys::LockBuffer(buffer, pg_sys::BUFFER_LOCK_EXCLUSIVE as _);
             pg_sys::UnlockRelationForExtension(index, pg_sys::ExclusiveLock as i32);
             Self(buffer)
         }
@@ -344,7 +344,20 @@ impl Buffer {
     fn lsn(&self) -> u64 {
         // SAFETY: the guard pins a full page whose header starts with pd_lsn.
         let header = unsafe { &*pg_sys::BufferGetPage(self.0).cast::<pg_sys::PageHeaderData>() };
-        (u64::from(header.pd_lsn.xlogid) << 32) | u64::from(header.pd_lsn.xrecoff)
+        // PostgreSQL 19 stores pd_lsn as one u64 with its 32-bit halves
+        // swapped on little-endian hosts (PageXLogRecPtrGet).
+        #[cfg(all(feature = "pg19", target_endian = "little"))]
+        {
+            header.pd_lsn.lsn.rotate_left(32)
+        }
+        #[cfg(all(feature = "pg19", target_endian = "big"))]
+        {
+            header.pd_lsn.lsn
+        }
+        #[cfg(not(feature = "pg19"))]
+        {
+            (u64::from(header.pd_lsn.xlogid) << 32) | u64::from(header.pd_lsn.xrecoff)
+        }
     }
 
     /// The flags in the special area (see [`layout::flags`]).
@@ -594,9 +607,9 @@ unsafe fn check_fields(index: pg_sys::Relation, fields: &[EnvelopeField]) {
             if attnum <= 0 {
                 return true;
             }
-            #[cfg(not(feature = "pg18"))]
+            #[cfg(not(any(feature = "pg18", feature = "pg19")))]
             let attr = &(*tupdesc).attrs.as_slice((*tupdesc).natts as usize)[(attnum - 1) as usize];
-            #[cfg(feature = "pg18")]
+            #[cfg(any(feature = "pg18", feature = "pg19"))]
             let attr = &*pg_sys::TupleDescAttr(tupdesc, i32::from(attnum - 1));
             if attr.attisdropped {
                 return true;
@@ -641,9 +654,9 @@ unsafe fn field_plan(index: pg_sys::Relation) -> Vec<EnvelopeField> {
             if key_count >= 2 && attnum <= 0 {
                 pgrx::error!("stannum multi-column indexes reject expression keys");
             }
-            #[cfg(not(feature = "pg18"))]
+            #[cfg(not(any(feature = "pg18", feature = "pg19")))]
             let attr = &(*tupdesc).attrs.as_slice((*tupdesc).natts as usize)[ordinal];
-            #[cfg(feature = "pg18")]
+            #[cfg(any(feature = "pg18", feature = "pg19"))]
             let attr = &*pg_sys::TupleDescAttr(tupdesc, ordinal as i32);
             if attr.attisdropped {
                 pgrx::error!("stannum multi-column indexes reject dropped key columns");
@@ -1237,7 +1250,7 @@ unsafe fn try_read_run(index: pg_sys::Relation, run: Run, what: &str) -> Result<
         let mut out = Vec::with_capacity(run.bytes as usize);
         let mut block = run.first;
         for i in 0..run.blocks {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if block == NONE {
                 return Err(format!(
                     "Stannum {what}: chain ends after {i} of {} pages",
@@ -1319,7 +1332,7 @@ unsafe fn write_run_with_map(index: pg_sys::Relation, data: &[u8]) -> (Run, Vec<
         let mut blocks = Vec::with_capacity(chunks.len());
         // Written last page first, so each page links to one already written.
         for chunk in chunks.iter().rev() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let buffer = Buffer::allocate(index);
             write_page(
                 index,
@@ -1365,8 +1378,10 @@ unsafe fn write_segment_run(index: pg_sys::Relation, data: &[u8]) -> (Run, Run) 
 
 fn decode_page_table(bytes: &[u8]) -> Vec<u32> {
     bytes
-        .chunks_exact(4)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
         .collect()
 }
 
@@ -2330,7 +2345,17 @@ unsafe fn pending_removable(index: pg_sys::Relation, xid: u32) -> bool {
     if testing::PENDING_REMOVABLE.with(Cell::get) {
         return true;
     }
-    unsafe { pg_sys::GlobalVisCheckRemovableXid(index, pg_sys::TransactionId::from(xid)) }
+    // The horizon is the table's: PostgreSQL computes it for the relation
+    // holding the rows (and asserts as much), the index only points at them.
+    unsafe {
+        let heap = pg_sys::table_open(
+            (*(*index).rd_index).indrelid,
+            pg_sys::AccessShareLock as pg_sys::LOCKMODE,
+        );
+        let removable = pg_sys::GlobalVisCheckRemovableXid(heap, pg_sys::TransactionId::from(xid));
+        pg_sys::table_close(heap, pg_sys::AccessShareLock as pg_sys::LOCKMODE);
+        removable
+    }
 }
 
 /// Removes from the list what pending runs no snapshot can still read, at
@@ -2438,7 +2463,7 @@ unsafe fn read_buffer_range(
         let mut out = Vec::with_capacity(to - from);
         let mut at = from;
         while at < to {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let page = at / CHAIN_CAPACITY;
             while pages.len() <= page {
                 // Follow the chain from the last known page to discover the next.
@@ -2655,7 +2680,7 @@ unsafe fn read_buffer_stream(index: pg_sys::Relation, state: &BufferState) -> Ve
         let mut out = Vec::with_capacity(state.bytes as usize);
         let mut block = state.head;
         while out.len() < state.bytes as usize {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             if block == NONE {
                 corrupt(format!(
                     "Stannum write buffer: chain ends after {} of {} bytes",
@@ -2688,7 +2713,7 @@ unsafe fn read_buffer_stream(index: pg_sys::Relation, state: &BufferState) -> Ve
 unsafe fn append_to_buffer(index: pg_sys::Relation, state: &mut BufferState, mut data: &[u8]) {
     unsafe {
         while !data.is_empty() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let tail = Buffer::read(index, state.tail, true);
             expect_buffer_page(&tail);
             let (next, existing) = tail.chain();
@@ -2802,7 +2827,7 @@ unsafe fn replace_buffer(index: pg_sys::Relation, state: &mut BufferState, data:
         let mut next = state.head;
         let mut pages = Vec::with_capacity(chunks.len());
         for (i, chunk) in chunks.iter().enumerate().rev() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let buffer = match stale.get(i) {
                 Some(&block) => Buffer::read(index, block, true),
                 None => Buffer::allocate(index),
@@ -3048,7 +3073,7 @@ unsafe fn maintain(index: pg_sys::Relation, meta: &mut Meta, mut budget: u64) {
     let limit = unsafe { max_segments(index) };
     let cap = unsafe { segment_bytes_cap(index) };
     loop {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let docs: Vec<u32> = meta.segments.iter().map(|entry| entry.docs).collect();
         let bytes: Vec<u32> = meta.segments.iter().map(|entry| entry.run.bytes).collect();
         match bounded_merge_candidates(&docs, factor, limit, budget)
@@ -3097,7 +3122,7 @@ unsafe fn merge_unlocked(
     mut select: impl FnMut(&[u32], &[u32]) -> Option<Vec<usize>>,
 ) {
     loop {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let meta = unsafe { read_meta(index, false) }.1;
         let docs: Vec<u32> = meta.segments.iter().map(|entry| entry.docs).collect();
         let bytes: Vec<u32> = meta.segments.iter().map(|entry| entry.run.bytes).collect();
@@ -3206,7 +3231,7 @@ unsafe fn merge_segments_direct(
     // output allocation. The merger never borrows a PostgreSQL buffer page.
     let mut owned = Vec::with_capacity(entries.len());
     for entry in entries {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let label = generation_label(entry.generation);
         let bytes = unsafe { read_run(index, entry.run, &label) };
         let dead = unsafe { dead_set(index, entry, &codec_in(Segment::parse(&bytes), &label)) };
@@ -3221,7 +3246,7 @@ unsafe fn merge_segments_direct(
         // PostgreSQL defers interrupts while the metadata LWLock is held.
         // Do not bypass that protection; insert checks again after release.
         race_point("merge:checkpoint");
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         Ok(())
     })
     .unwrap_or_else(|error| match error {
@@ -3251,7 +3276,7 @@ unsafe fn merge_segments_reconstructed(
     let mut builder = SegmentBuilder::default();
     let mut primed = false;
     for entry in entries {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let label = generation_label(entry.generation);
         let bytes = unsafe { read_run(index, entry.run, &label) };
         let segment = codec_in(Segment::parse(&bytes), &label);
@@ -3263,7 +3288,7 @@ unsafe fn merge_segments_reconstructed(
         }
         let dead = unsafe { dead_set(index, entry, &segment) };
         for record in codec_in(segment.records(|tid| dead.contains(&tid)), &label) {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             codec_in(builder.add_record(&record), &label);
         }
     }
@@ -3397,9 +3422,9 @@ unsafe fn envelope_key_name(index: pg_sys::Relation) -> String {
         if tupdesc.is_null() || (*tupdesc).natts < 1 {
             return "expr".to_owned();
         }
-        #[cfg(not(feature = "pg18"))]
+        #[cfg(not(any(feature = "pg18", feature = "pg19")))]
         let attribute = &(*tupdesc).attrs.as_slice((*tupdesc).natts as usize)[0];
-        #[cfg(feature = "pg18")]
+        #[cfg(any(feature = "pg18", feature = "pg19"))]
         let attribute = &*pg_sys::TupleDescAttr(tupdesc, 0);
         let name = std::ffi::CStr::from_ptr(attribute.attname.data.as_ptr())
             .to_str()
@@ -3567,7 +3592,7 @@ impl Builder {
                 write_meta(index, &meta_buffer, &meta);
                 drop(meta_buffer);
                 for retired in pending {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                     wal::log_reclaim(index, retired.xid);
                     let (pages, _) =
                         verify::chain_pages(index, retired.run.first, retired.run.blocks, KIND_RUN);
@@ -3610,7 +3635,7 @@ unsafe fn pack(index: pg_sys::Relation) {
         let mut order: Vec<usize> = (0..entries.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(entries[i].run.first));
         for i in order {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let entry = entries[i];
             let label = generation_label(entry.generation);
             let lowest_free = free.iter().next().copied().unwrap_or(nblocks);
@@ -3687,7 +3712,7 @@ unsafe fn write_run_into(
         // million pages, and a backend may hold only a few hundred locks.
         let mut blocks: Vec<u32> = Vec::with_capacity(chunks.len());
         while blocks.len() < chunks.len() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             match free.pop_first() {
                 Some(block) => {
                     let buffer = Buffer::read(index, block, false);
@@ -3711,7 +3736,7 @@ unsafe fn write_run_into(
             }
         }
         for (i, chunk) in chunks.iter().enumerate() {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let next = blocks.get(i + 1).copied().unwrap_or(NONE);
             let buffer = Buffer::read(index, blocks[i], true);
             write_page(
@@ -3943,7 +3968,7 @@ pub unsafe fn insert(
             return;
         }
         let (meta_buffer, mut meta, bytes) = loop {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let (identity, spec) = {
                 let (guard, captured) = read_meta(index, false);
                 let settings = (captured.identity, captured.spec);
@@ -4073,7 +4098,7 @@ pub unsafe fn insert(
         drop(meta_buffer);
         // Buffer content locks defer PostgreSQL cancel/die interrupts.
         // Publication is complete; deliver any pending cancel now.
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         if folded {
             merge_deferred(index);
         }
@@ -4355,7 +4380,7 @@ unsafe fn view_inner(index_oid: pg_sys::Oid) -> View {
                 .collect();
             trim_reader_cache(meta.identity, &meta);
             for entry in &meta.segments {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 let (segment, dead, dead_set) =
                     cached_segment(index, index_oid, meta.identity, entry);
                 let (norms, generation_label_of_segment) = match segment.reader.trailer() {
@@ -4515,7 +4540,7 @@ pub unsafe fn scan(
         };
 
         for ((segment, dead_bytes), label) in view.sources.iter().zip(&view.labels) {
-            pgrx::check_for_interrupts!();
+            pgrx::check_for_interrupts();
             let mut exact = true;
             let mut cursors: Vec<Box<dyn Cursor>> = Vec::with_capacity(queries.len());
             for query in queries {
@@ -4540,7 +4565,7 @@ pub unsafe fn scan(
                 pending.push(pointer_of(tid));
                 added += 1;
                 if pending.len() == BITMAP_BATCH {
-                    pgrx::check_for_interrupts!();
+                    pgrx::check_for_interrupts();
                     flush(&mut pending, !exact);
                 }
                 codec_in(cursor.advance(), label);
@@ -4630,7 +4655,7 @@ unsafe fn unlocked<T>(
 /// but, at most, the meta page's.
 unsafe fn free_pages(index: pg_sys::Relation, pages: &[u32], stamp: u32) {
     for &block in pages {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let buffer = unsafe { Buffer::read(index, block, true) };
         let kind = layout::kind(buffer.page());
         if kind == Ok(KIND_FREE) {
@@ -4675,7 +4700,7 @@ unsafe fn scan_dead(
     entry: &SegmentEntry,
     is_dead: &mut impl FnMut(Tid) -> bool,
 ) -> Result<DeadScan, String> {
-    pgrx::check_for_interrupts!();
+    pgrx::check_for_interrupts();
     let label = generation_label(entry.generation);
     let bytes = unsafe { try_read_run(index, entry.run, &label) }?;
     let segment = Segment::parse(&bytes).map_err(|error| format!("Stannum {label}: {error}"))?;
@@ -4740,7 +4765,7 @@ pub unsafe fn bulk_delete(
     let (mut live, mut removed) = (0u64, 0u64);
     let mut round = 0;
     loop {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let captured = unsafe { read_meta(index, false) }.1;
         let identity = captured.identity;
         let mut scans: Vec<(SegmentEntry, Option<Run>, u64, u64)> = Vec::new();
@@ -4900,7 +4925,7 @@ unsafe fn maintain_segments(index: pg_sys::Relation) {
     let attempts = 2 * unsafe { read_meta(index, false) }.1.segments.len() + 1;
     let mut considered: HashSet<u32> = HashSet::new();
     for _ in 0..attempts {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let meta = unsafe { read_meta(index, false) }.1;
         let docs: Vec<u32> = meta.segments.iter().map(|entry| entry.docs).collect();
         let bytes: Vec<u32> = meta.segments.iter().map(|entry| entry.run.bytes).collect();
@@ -4973,7 +4998,7 @@ unsafe fn maintenance_merge_blob(
     let limits = direct_merge_limits(inputs).expect("planner admitted aggregate format limits");
     let mut owned = Vec::with_capacity(inputs.len());
     for entry in inputs {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let label = generation_label(entry.generation);
         let read = unsafe { try_read_run(index, entry.run, &label) }.and_then(|bytes| {
             let segment =
@@ -4994,7 +5019,7 @@ unsafe fn maintenance_merge_blob(
         .collect::<Vec<_>>();
     let result = segment::merge_strategy::execute(plan.strategy, &sources, limits, || {
         race_point("maintenance:checkpoint");
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         Ok(())
     });
     match result {
@@ -5027,7 +5052,7 @@ unsafe fn maintenance_reconstruct_blob(
     let mut builder = SegmentBuilder::default();
     let mut primed = false;
     for entry in inputs {
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let label = generation_label(entry.generation);
         let result = unsafe { try_read_run(index, entry.run, &label) }.and_then(|bytes| {
             let segment =
@@ -5045,7 +5070,7 @@ unsafe fn maintenance_reconstruct_blob(
                 .records(|tid| dead.contains(&tid))
                 .map_err(|error| format!("Stannum {label}: {error}"))?;
             for record in records {
-                pgrx::check_for_interrupts!();
+                pgrx::check_for_interrupts();
                 builder
                     .add_record(&record)
                     .map_err(|error| format!("Stannum {label}: {error}"))?;
@@ -5246,7 +5271,7 @@ unsafe fn reclaim_orphans_locked(index: pg_sys::Relation) {
         if referenced[block as usize] {
             continue;
         }
-        pgrx::check_for_interrupts!();
+        pgrx::check_for_interrupts();
         let buffer = unsafe { Buffer::read(index, block, false) };
         let kind = layout::kind(buffer.page());
         drop(buffer);
@@ -5387,6 +5412,18 @@ pub mod testing {
     /// `index` is a live LDP2 index.
     pub unsafe fn pending_entries(index: pg_sys::Relation) -> usize {
         unsafe { read_meta(index, false) }.1.pending.len()
+    }
+
+    /// Whether [`pending_removable`] finds a run released at `xid` removable,
+    /// asking PostgreSQL's horizon even when [`PENDING_REMOVABLE`] is set.
+    ///
+    /// # Safety
+    /// `index` is a live index relation.
+    pub unsafe fn horizon_removable(index: pg_sys::Relation, xid: u32) -> bool {
+        let forced = PENDING_REMOVABLE.replace(false);
+        let removable = unsafe { pending_removable(index, xid) };
+        PENDING_REMOVABLE.set(forced);
+        removable
     }
 
     /// Forgets `pages` in the free space map, as a crash or a promoted

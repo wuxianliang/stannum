@@ -76,7 +76,8 @@ ANALYZE docs;""")
             # pin released to remove already-dead line pointers. Do not sleep
             # for an assumed amount of time or terminate the cursor backend.
             wait = sql("SELECT coalesce((SELECT wait_event FROM pg_stat_activity WHERE application_name='pin-vacuum'),'')")
-            if wait == 'BufferPin':
+            # PostgreSQL 19 reports the cleanup-lock wait as Buffer:BufferCleanup.
+            if wait in ('BufferPin', 'BufferCleanup'):
                 break
             assert time.monotonic() < deadline, 'VACUUM did not reach the pin wait'
             time.sleep(.01)

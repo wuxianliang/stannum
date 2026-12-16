@@ -160,8 +160,12 @@ pub unsafe fn clause_estimate(
 ")]
 pub(crate) fn stannum_text_restrict(fcinfo: pg_sys::FunctionCallInfo) -> f64 {
     unsafe {
-        let root = pgrx::pg_getarg_datum_raw(fcinfo, 0).cast_mut_ptr::<pg_sys::PlannerInfo>();
-        let args = pgrx::pg_getarg_datum_raw(fcinfo, 2).cast_mut_ptr::<pg_sys::List>();
+        let root = pgrx::pg_get_nullable_datum(fcinfo, 0)
+            .value
+            .cast_mut_ptr::<pg_sys::PlannerInfo>();
+        let args = pgrx::pg_get_nullable_datum(fcinfo, 2)
+            .value
+            .cast_mut_ptr::<pg_sys::List>();
         clause_estimate(root, args)
             .unwrap_or(FALLBACK)
             .selectivity

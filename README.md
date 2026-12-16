@@ -21,8 +21,8 @@ under the [AGPL-3.0-or-later](LICENSE), as Lead is.
 
 ## Status
 
-Stannum is at **0.1.0-dev** and has not been tagged. PostgreSQL 17 and 18 on
-x86-64 and arm64 are supported build targets; most lifecycle and performance
+Stannum is at **0.1.0-dev** and has not been tagged. PostgreSQL 17, 18 and 19
+on x86-64 and arm64 are supported build targets; most lifecycle and performance
 evidence is on PostgreSQL 18. The on-disk format may still change before the
 first release, and a format change requires `REINDEX`. See
 [releasing](docs/RELEASING.md) for the compatibility policy and the
@@ -30,19 +30,20 @@ first release, and a format change requires `REINDEX`. See
 
 ## Build and install
 
-The Rust toolchain is pinned in `rust-toolchain.toml`. Install `cargo-pgrx`
-**0.19.1** and initialize a PostgreSQL version:
+The Rust toolchain is pinned in `rust-toolchain.toml`. pgrx 0.20 also uses a
+matching `clang`, `libclang` and LLVM installation during every build. Install
+`cargo-pgrx` **0.20.1** and initialize a PostgreSQL version:
 
 ```sh
-cargo install cargo-pgrx --version 0.19.1 --locked
-cargo pgrx init --pg18=download
-cargo pgrx run pg18 --package stannum
+cargo install cargo-pgrx --version 0.20.1 --locked
+cargo pgrx init --pg19=download
+cargo pgrx run pg19 --package stannum
 ```
 
 To build a package for an existing server:
 
 ```sh
-cargo pgrx package --package stannum --no-default-features --features pg18
+cargo pgrx package --package stannum --no-default-features --features pg19
 ```
 
 The server needs the compiled library, control file and extension SQL
